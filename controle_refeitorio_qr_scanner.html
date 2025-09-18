@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Controle do Refeitório - QR & Scanner</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; }
+  .container { max-width: 1100px; margin: 0 auto; }
+  h1 { margin-top: 0; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab { padding: 8px 12px; border: 1px solid #ccc; border-bottom: none; border-radius: 8px 8px 0 0; cursor: pointer; background: #f6f6f6; }
+  .tab.active { background: #fff; font-weight: 600; }
+  .panel { border: 1px solid #ccc; padding: 16px; border-radius: 0 8px 8px 8px; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 8px 0; }
+  label { font-weight: 600; }
+  textarea { width: 100%; height: 160px; }
+  input[type="text"], select { width: 100%; padding: 8px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { border: 1px solid #ddd; padding: 6px 8px; font-size: 14px; }
+  th { background: #f0f0f0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 16px; }
+  .card { border: 1px dashed #aaa; border-radius: 8px; padding: 8px; text-align: center; }
+  .qr { width: 128px; height: 128px; margin: 0 auto 8px; }
+  .print-area { page-break-inside: avoid; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .controls button { padding: 8px 12px; cursor: pointer; }
+  .badge { font-size: 12px; background: #eef; padding: 2px 6px; border-radius: 6px; }
+  .info { font-size: 13px; color: #444; }
+  .ok { color: #0a8; font-weight: 700; }
+  .no { color: #c00; font-weight: 700; }
+</style>
+<!-- QR generator -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<!-- QR scanner -->
+<script src="https://unpkg.com/html5-qrcode"></script>
+</head>
+<body>
+<div class="container">
+  <h1>Controle do Refeitório – QR & Scanner</h1>
+  <div class="tabs">
+    <div class="tab active" data-panel="#gerar">Gerar QRs</div>
+    <div class="tab" data-panel="#scanner">Scanner</div>
+    <div class="tab" data-panel="#sobre">Ajuda</div>
+  </div>
+
+  <div class="panel" id="gerar">
+    <p><strong>Entrada de colaboradores</strong> (cole aqui uma lista no formato CSV com cabeçalhos <em>Matricula,Nome</em> – CPF é opcional):</p>
+    <textarea id="csvInput">Matricula,Nome,CPF
+EMP0001,João da Silva,111.222.333-44
+EMP0002,Maria Oliveira,222.333.444-55
+EMP0003,Carlos Souza,333.444.555-66
+</textarea>
+    <div class="controls">
+      <button id="btnParse">Gerar cartões com QR</button>
+      <button id="btnPrint" disabled>Imprimir cartões</button>
+    </div>
+    <div class="grid" id="qrGrid"></div>
+  </div>
+
+  <div class="panel" id="scanner" style="display:none;">
+    <div class="row">
+      <div>
+        <label>Tipo de refeição</label>
+        <select id="tipoRefeicao">
+          <option value="Café">Café</option>
+          <option value="Almoço">Almoço</option>
+          <option value="Janta">Janta</option>
+        </select>
+      </div>
+      <div>
+        <label>Janela (informativa)</label>
+        <div class="info">Café: 05:00–09:00 · Almoço: 10:30–14:30 · Janta: 17:00–21:00</div>
+      </div>
+    </div>
+    <div id="reader" style="max-width:500px;"></div>
+    <div class="controls">
+      <button id="btnStart">Iniciar câmera</button>
+      <button id="btnStop" disabled>Parar câmera</button>
+      <button id="btnExport">Exportar CSV</button>
+      <span class="badge" id="status"></span>
+    </div>
+    <table>
+      <thead>
+        <tr><th>#</th><th>Timestamp</th><th>Data</th><th>Hora</th><th>Matrícula</th><th>Nome</th><th>Tipo</th><th>Permitido</th></tr>
+      </thead>
+      <tbody id="logBody"></tbody>
+    </table>
+  </div>
+
+  <div class="panel" id="sobre" style="display:none;">
+    <h3>Como funciona</h3>
+    <p><strong>Gerar QRs:</strong> cole a lista de colaboradores e clique em “Gerar cartões”. Cada cartão tem o texto do QR no padrão <code>REFEITORIO|MATRICULA</code>. Imprima e plastifique.</p>
+    <p><strong>Scanner:</strong> escolha o tipo de refeição (Café/Almoço/Janta) e clique em “Iniciar câmera”. Aponte para o QR do crachá. Cada leitura cria um registro.</p>
+    <p>O sistema marca <span class="ok">SIM</span> (permitido) apenas na primeira leitura do dia para aquela refeição por matrícula (válido nesta sessão). Tentativas repetidas no mesmo dia aparecem como <span class="no">NÃO</span>. Ao final, clique em “Exportar CSV” e importe na planilha Excel <em>Controle_Refeitorio.xlsx</em> (aba <em>Refeicoes_Log</em>).</p>
+    <p><strong>Importante:</strong> este app funciona localmente no seu navegador. Para controle multi-postos ou gravação direta no Google Sheets, use o modelo de AppSheet/Apps Script descrito no chat.</p>
+  </div>
+</div>
+
+<script>
+// Tabs
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.style.display = "none");
+    tab.classList.add("active");
+    const sel = tab.getAttribute("data-panel");
+    document.querySelector(sel).style.display = "block";
+  });
+});
+
+// CSV parse
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const headers = lines.shift().split(",").map(s => s.trim());
+  const out = [];
+  lines.forEach(line => {
+    if (!line.trim()) return;
+    const cols = line.split(",").map(s => s.trim());
+    const obj = {};
+    headers.forEach((h, i) => obj[h] = cols[i] || "");
+    out.push(obj);
+  });
+  return out;
+}
+
+const qrGrid = document.getElementById("qrGrid");
+document.getElementById("btnParse").addEventListener("click", () => {
+  const data = parseCSV(document.getElementById("csvInput").value);
+  qrGrid.innerHTML = "";
+  data.forEach((row, idx) => {
+    const val = `REFEITORIO|${row.Matricula}`;
+    const card = document.createElement("div");
+    card.className = "card print-area";
+    const qrDiv = document.createElement("div");
+    qrDiv.className = "qr";
+    card.appendChild(qrDiv);
+    const title = document.createElement("div");
+    title.innerHTML = `<strong>${row.Nome || ""}</strong><br/><small>${row.Matricula}</small>`;
+    card.appendChild(title);
+    const code = document.createElement("div");
+    code.className = "info";
+    code.textContent = val;
+    card.appendChild(code);
+    qrGrid.appendChild(card);
+    new QRCode(qrDiv, { text: val, width: 128, height: 128 });
+  });
+  document.getElementById("btnPrint").disabled = data.length === 0;
+});
+
+document.getElementById("btnPrint").addEventListener("click", () => window.print());
+
+// Scanner
+let html5QrCode = null;
+let cameraId = null;
+let running = false;
+const statusEl = document.getElementById("status");
+const logBody = document.getElementById("logBody");
+const tipoRefeicao = document.getElementById("tipoRefeicao");
+const seen = new Set(); // chave: date|matricula|tipo
+
+const logs = []; // {ts, data, hora, mat, nome, tipo, permitido}
+
+function nowParts() {
+  const d = new Date();
+  const pad = n => String(n).padStart(2, "0");
+  const data = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const hora = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const ts = `${data} ${hora}`;
+  return {ts, data, hora};
+}
+
+function appendLog(mat, nomeFromQR) {
+  const {ts, data, hora} = nowParts();
+  const tipo = tipoRefeicao.value;
+  const key = `${data}|${mat}|${tipo}`;
+  const permitido = seen.has(key) ? "NÃO" : "SIM";
+  seen.add(key);
+  const nome = nomeFromQR || ""; // Nome pode ser preenchido manualmente no Excel via XLOOKUP
+
+  const row = {ts, data, hora, mat, nome, tipo, permitido};
+  logs.push(row);
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>${logs.length}</td><td>${ts}</td><td>${data}</td><td>${hora}</td><td>${mat}</td><td>${nome}</td><td>${tipo}</td><td class="${permitido==='SIM'?'ok':'no'}">${permitido}</td>`;
+  logBody.prepend(tr);
+  statusEl.textContent = permitido === "SIM" ? "Liberado" : "Repetido hoje";
+}
+
+function parseQR(str) {
+  // Espera "REFEITORIO|MATRICULA" (nome opcional após outro pipe)
+  if (!str || typeof str !== "string") return null;
+  const parts = str.split("|");
+  if (parts[0] !== "REFEITORIO" || parts.length < 2) return null;
+  return { matricula: parts[1], nome: parts[2] || "" };
+}
+
+async function startScanner() {
+  const devices = await Html5Qrcode.getCameras();
+  if (!devices || devices.length === 0) {
+    statusEl.textContent = "Sem câmera disponível";
+    return;
+  }
+  cameraId = devices[0].id;
+  html5QrCode = new Html5Qrcode("reader");
+  const config = { fps: 10, qrbox: { width: 300, height: 300 } };
+  await html5QrCode.start(
+    cameraId,
+    config,
+    (decodedText) => {
+      const parsed = parseQR(decodedText);
+      if (parsed) {
+        appendLog(parsed.matricula, parsed.nome || "");
+      } else {
+        statusEl.textContent = "QR inválido";
+      }
+    },
+    (errorMsg) => {}
+  );
+  running = true;
+  document.getElementById("btnStart").disabled = true;
+  document.getElementById("btnStop").disabled = false;
+  statusEl.textContent = "Câmera ativa";
+}
+
+async function stopScanner() {
+  if (html5QrCode) {
+    await html5QrCode.stop();
+    await html5QrCode.clear();
+  }
+  running = false;
+  document.getElementById("btnStart").disabled = false;
+  document.getElementById("btnStop").disabled = true;
+  statusEl.textContent = "Câmera parada";
+}
+
+document.getElementById("btnStart").addEventListener("click", startScanner);
+document.getElementById("btnStop").addEventListener("click", stopScanner);
+
+function toCSV(rows) {
+  const header = ["Timestamp","Data","Hora","Matricula","Nome","TipoRefeicao","Permitido (auto)"];
+  const lines = [header.join(",")];
+  rows.forEach(r => {
+    lines.push([r.ts, r.data, r.hora, r.mat, r.nome, r.tipo, r.permitido].join(","));
+  });
+  return lines.join("\n");
+}
+
+document.getElementById("btnExport").addEventListener("click", () => {
+  const csv = toCSV(logs);
+  const blob = new Blob([csv], {type: "text/csv;charset=utf-8;"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "refeitorio_logs.csv";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
